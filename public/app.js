@@ -1,10 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const keys=['kcal','protein','carbs','fat'], labels=['Calories (kcal)','Protein (g)','Carbs (g)','Fat (g)'];
-const catalog=[['egg','1 large',72,6,0.4,5],['banana','1 medium',105,1.3,27,0.4],['apple','1 medium',95,0.5,25,0.3],['rice','1 cup cooked',205,4.3,45,0.4],['chicken','100 g cooked',165,31,0,3.6],['oats','40 g dry',150,5,27,3],['milk','1 cup',149,8,12,8],['yogurt','170 g plain Greek',100,17,6,0],['bread','1 slice',80,3,15,1],['tofu','100 g',144,17,3,9]].map(([name,unit,...values])=>({name,unit,...Object.fromEntries(keys.map((k,i)=>[k,values[i]]))}));
+const catalog=[['egg','1 large',72,6,0.4,5,0.2],['banana','1 medium',105,1.3,27,0.4,14.4],['apple','1 medium',95,0.5,25,0.3,18.9],['rice','1 cup cooked',205,4.3,45,0.4,0.1],['chicken','100 g cooked',165,31,0,3.6,0],['oats','40 g dry',150,5,27,3,0.4],['milk','1 cup',149,8,12,8,12.3],['yogurt','170 g plain Greek',100,17,6,0,6],['bread','1 slice',80,3,15,1,1.5],['tofu','100 g',144,17,3,9,0.6]].map(([name,unit,...values])=>({name,unit,...Object.fromEntries(keys.map((k,i)=>[k,values[i]])),sugar:values[4]}));
 const storage='daily-plate-v1', empty={version:1,entries:[],favorites:[],foods:[],targets:{kcal:0,protein:0}};
 function valid(s){
- const number=n=>Number.isFinite(n)&&n>=0, food=f=>f&&typeof f.name==='string'&&f.name.trim()&&typeof f.unit==='string'&&keys.every(k=>number(f[k]))&&number(f.qty)&&f.qty>0;
+ const number=n=>Number.isFinite(n)&&n>=0, food=f=>f&&typeof f.name==='string'&&f.name.trim()&&typeof f.unit==='string'&&keys.every(k=>number(f[k]))&&(f.sugar==null||number(f.sugar))&&number(f.qty)&&f.qty>0;
  return s?.version===1&&s.targets&&['kcal','protein'].every(k=>number(s.targets[k]))&&Array.isArray(s.entries)&&s.entries.every(e=>food(e)&&typeof e.id==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(e.date))&&[s.foods,s.favorites].every(a=>Array.isArray(a)&&a.every(food));
 }
 let state=structuredClone(empty), readable=true;
@@ -21,17 +21,21 @@ function render(){
  $('date').value=selected;const title=selected===day()?'Today':selected===day(-1)?'Yesterday':selected;
  $('heading').textContent=title;for(const id of ['today','yesterday'])$(id).className=title.toLowerCase()===id?'active':'';
  const entries=state.entries.filter(e=>e.date===selected),sum=k=>round(entries.reduce((a,e)=>a+e[k]*e.qty,0)),target=k=>state.targets[k]?' / '+state.targets[k]:'';
- $('totals').innerHTML='<strong>'+sum('kcal')+target('kcal')+'</strong> kcal<p>Protein '+sum('protein')+target('protein')+' g</p>Carbs '+sum('carbs')+' g · Fat '+sum('fat')+' g';
+ const known=entries.filter(e=>e.sugar!=null);
+ const grams=round(known.reduce((total,e)=>total+e.qty*e.sugar,0));
+ let sugar=grams+' g';
+ if(known.length<entries.length)sugar=known.length?sugar+' logged (partial)':'unknown';
+ $('totals').innerHTML='<strong>'+sum('kcal')+target('kcal')+'</strong> kcal<p>Protein '+sum('protein')+target('protein')+' g</p>Carbs '+sum('carbs')+' g · Fat '+sum('fat')+' g · Total sugar '+sugar;
  $('diary').innerHTML=entries.length?'':'<p>No meals logged for this day.</p>';
- entries.forEach(e=>{const a=document.createElement('article');a.innerHTML='<b>'+esc(e.name)+'</b><small>'+esc(e.qty)+' × '+esc(e.unit)+' · '+round(e.kcal*e.qty)+' kcal</small>';button(a,'Edit',()=>review(e));$('diary').append(a);});
+ entries.forEach(e=>{const a=document.createElement('article');a.innerHTML='<b>'+esc(e.name)+'</b><small>'+esc(e.qty)+' × '+esc(e.unit)+' · '+round(e.kcal*e.qty)+' kcal · Sugar '+(e.sugar==null?'unknown':round(e.sugar*e.qty)+' g')+'</small>';button(a,'Edit',()=>review(e));$('diary').append(a);});
 }
 function button(parent,title,action){const b=document.createElement('button');b.textContent=title;b.onclick=action;parent.append(b);}
 for(const [id,n] of [['today',0],['yesterday',-1]])$(id).onclick=()=>{selected=day(n);render();};
 $('date').onchange=e=>{if(e.target.value)selected=e.target.value;render();};
-function field(id,title,value,type='text'){return '<label>'+title+'<input required id="'+id+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' value="'+esc(value)+'"></label>';}
+function field(id,title,value,type='text',required=true){return '<label>'+title+'<input '+(required?'required':'')+' id="'+id+'" type="'+type+'" '+(type==='number'?'min="0" step="any"':'')+' value="'+esc(value)+'"></label>';}
 function review(food={}){
- open('Review meal','<form id="entry">'+field('name','Food or meal',food.name)+field('unit','One serving is',food.unit||'1 serving')+field('qty','Servings eaten',food.qty??1,'number')+'<p>Nutrition per serving</p>'+keys.map((k,i)=>field(k,labels[i],food[k],'number')).join('')+'<label><input style="width:auto" id="favorite" type="checkbox"> Save to meals</label><label><input style="width:auto" id="custom" type="checkbox" '+(food.barcode?'checked':'')+'> Save as custom food</label><button class="primary">Save entry</button></form>');
- $('qty').min='0.001';$('entry').onsubmit=ev=>{ev.preventDefault();const f={name:$('name').value.trim(),unit:$('unit').value.trim(),qty:Number($('qty').value),barcode:food.barcode||'',...Object.fromEntries(keys.map(k=>[k,Number($(k).value)]))};
+ open('Review meal','<form id="entry">'+field('name','Food or meal',food.name)+field('unit','One serving is',food.unit||'1 serving')+field('qty','Servings eaten',food.qty??1,'number')+'<p>Nutrition per serving</p>'+keys.map((k,i)=>field(k,labels[i],food[k],'number')).join('')+field('sugar','Total sugar (g, optional)',food.sugar,'number',false)+'<label><input style="width:auto" id="favorite" type="checkbox"> Save to meals</label><label><input style="width:auto" id="custom" type="checkbox" '+(food.barcode?'checked':'')+'> Save as custom food</label><button class="primary">Save entry</button></form>');
+ $('qty').min='0.001';$('entry').onsubmit=ev=>{ev.preventDefault();const f={name:$('name').value.trim(),unit:$('unit').value.trim(),qty:Number($('qty').value),barcode:food.barcode||'',...($('sugar').value===''?{}:{sugar:Number($('sugar').value)}),...Object.fromEntries(keys.map(k=>[k,Number($(k).value)]))};
  if(change(s=>{const e={...f,id:food.id||crypto.randomUUID(),date:food.date||selected};const i=s.entries.findIndex(x=>x.id===e.id);if(i>=0)s.entries[i]=e;else s.entries.push(e);if($('favorite').checked)s.favorites.push(f);if($('custom').checked){s.foods=s.foods.filter(x=>f.barcode?x.barcode!==f.barcode:x.name!==f.name);s.foods.push(f);}}))$('panel').close();};
  if(food.id)button($('body'),'Delete entry',()=>{if(confirm('Delete this entry?')&&change(s=>s.entries=s.entries.filter(x=>x.id!==food.id)))$('panel').close();});
 }
@@ -42,7 +46,8 @@ $('describe').onclick=()=>{
  const parts=name.toLowerCase().split(/\s+and\s+|[,;+]/).map(x=>x.trim()).filter(Boolean);
  const matched=parts.map(part=>{const m=part.match(/^(?:(\d+(?:\.\d+)?|one|two|three|a|an)\s+)?(.+)$/);const f=m&&foods.find(f=>[f.name.toLowerCase(),f.name.toLowerCase()+'s'].includes(m[2]));return f&&{f,n:Number(m[1]||1)||({one:1,two:2,three:3,a:1,an:1}[m[1]])};});
  const full=matched.length&&matched.every(Boolean);if(!full)alert('Some foods or portions need label values. Enter nutrition for the whole meal.');
- review({name,unit:'1 described meal',...(full?Object.fromEntries(keys.map(k=>[k,round(matched.reduce((a,x)=>a+x.n*x.f[k],0))])):{})});};
+ const sugar=full&&matched.every(x=>x.f.sugar!=null)?{sugar:round(matched.reduce((total,x)=>total+x.n*x.f.sugar,0))}:{};
+ review({name,unit:'1 described meal',...sugar,...(full?Object.fromEntries(keys.map(k=>[k,round(matched.reduce((a,x)=>a+x.n*x.f[k],0))])):{})});};
 };
 $('saved').onclick=()=>{open('Saved meals',state.favorites.length?'':'<p>Select “Save to meals” when reviewing an entry.</p>');state.favorites.forEach(f=>button($('body'),f.name,()=>{if(change(s=>s.entries.push({...f,date:selected,id:crypto.randomUUID()})))$('panel').close();}));};
 $('scan').onclick=()=>{
